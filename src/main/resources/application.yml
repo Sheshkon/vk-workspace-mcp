@@ -1,0 +1,52 @@
+server:
+  # Local only: the MCP endpoint and the auth endpoints are not reachable from other hosts.
+  address: 127.0.0.1
+  port: 8765
+
+spring:
+  application:
+    name: vk-workspace-mcp
+  main:
+    banner-mode: off
+  jackson:
+    default-property-inclusion: non_null
+  ai:
+    mcp:
+      server:
+        name: vk-teams
+        version: 0.1.0
+        type: ASYNC
+        protocol: STREAMABLE
+        streamable-http:
+          mcp-endpoint: /mcp
+        capabilities:
+          tool: true
+          resource: false
+          prompt: false
+          completion: false
+
+vkteams:
+  # On-premise: host you open VK Teams on (serves /myteam-config.json); api-host/api-version are read from it.
+  host: ""
+  # Public VK WorkSpace cloud (myteam.mail.ru) serves no myteam-config.json: set the API host and version by hand.
+  api-host: u.myteam.vmailru.net
+  api-version: 150
+  # The corporate e-mail the one-time code is sent to.
+  email:
+  # Public developer id of the VK Teams desktop client (im-desktop, products/myteam/config.json).
+  dev-id: ic1DcTU-u6i6jrDP
+  # Where the user session (token, session key, aimsid) is stored. Keep it out of the repository.
+  session-file: ${user.home}/.vkteams-mcp/session.json
+  # Upper bound on parallel HTTP requests to VK Teams.
+  max-concurrent-requests: 4
+  # Messages read from VK Teams per history request while scanning a period.
+  history-page-size: 50
+  # Time zone used to print dates and to read dates without an explicit offset.
+  zone: ${user.timezone}
+
+logging:
+  level:
+    root: info
+    ru.local.vkteams: info
+    # Keep HTTP client wire logging off: VK Teams URLs carry the session id.
+    reactor.netty: warn

@@ -1,0 +1,7 @@
+# MCP over stdio for clients that start the server themselves (e.g. a docker image in the MCP config).
+# The HTTP endpoints /auth/* keep working; stdout is reserved for the MCP protocol, logs go to stderr.
+spring:
+  ai:
+    mcp:
+      server:
+        stdio: true

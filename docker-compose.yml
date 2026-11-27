@@ -1,0 +1,21 @@
+services:
+  vk-teams-mcp:
+    build: .
+    image: vk-workspace-mcp:latest
+    container_name: vk-teams-mcp
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8765:8765"
+    environment:
+      VKTEAMS_EMAIL: ${VKTEAMS_EMAIL:?set VKTEAMS_EMAIL in .env}
+      VKTEAMS_API_HOST: ${VKTEAMS_API_HOST:-u.myteam.vmailru.net}
+      VKTEAMS_API_VERSION: ${VKTEAMS_API_VERSION:-150}
+      VKTEAMS_HOST: ${VKTEAMS_HOST:-}
+      VKTEAMS_ZONE: ${VKTEAMS_ZONE:-Europe/Moscow}
+    volumes:
+      - vkteams-session:/data
+
+volumes:
+  vkteams-session:
+    # Fixed name so that the stdio variant (docker run -v vkteams-session:/data) shares the same session.
+    name: vkteams-session

@@ -1,0 +1,8 @@
+.git
+.gradle
+.kotlin
+build
+.idea
+*.iml
+.env
+session.json

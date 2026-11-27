@@ -1,0 +1,13 @@
+.gradle/
+build/
+out/
+.idea/
+*.iml
+.kotlin/
+
+# VK Teams user session: contains the long-term token and session key.
+session.json
+*.session.json
+.vkteams-session/
+
+.env
