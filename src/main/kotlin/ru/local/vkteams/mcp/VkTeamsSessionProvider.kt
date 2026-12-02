@@ -68,24 +68,42 @@ class VkTeamsSessionProvider(
 
     /**
      * A new `aimsid` from the long-term token for the session the caller saw as `stale`.
-     * If another call renewed it meanwhile, that newer session is returned without a second `startSession`.
+     * If another call renewed it meanwhile, that newer session is returned without a second `startSession`;
+     * parallel callers share one `startSession` in flight.
      */
     fun renew(stale: VkTeamsSession): Mono<VkTeamsSession> = Mono.defer {
         val now = current.get()
         if (now != null && !now.expired && now.aimsid.isNotEmpty() && now.aimsid != stale.aimsid) {
             return@defer Mono.just(now)
         }
+        renewals.share { startSession(stale) }
+    }
+
+    private val renewals = SingleFlight<VkTeamsSession>()
+
+    /** A fresh `aimsid` (and event stream position) for the stored session: exactly one `startSession`. */
+    fun renewCurrent(): Mono<VkTeamsSession> = Mono.defer {
+        val s = current.get()
+        when {
+            s == null -> require()
+            s.expired -> require()
+            else -> renewals.share { startSession(s) }
+        }
+    }
+
+    private fun startSession(stale: VkTeamsSession): Mono<VkTeamsSession> =
         authClient.startSession(stale)
             .flatMap { store(it) }
             .onErrorResume(VkTeamsException::class.java) { e ->
-                if (e.kind == ErrorKind.SESSION_EXPIRED) {
+                val signedInAgain = current.get()?.let { it.tokenA != stale.tokenA } ?: false
+                if (e.kind == ErrorKind.SESSION_EXPIRED && !signedInAgain) {
                     log.warn("VK Teams refused to renew the session: the user has to sign in again")
                     store(stale.copy(aimsid = "", fetchBaseUrl = "", expired = true)).then(Mono.error(e))
                 } else {
+                    // Transient (rate limit, 5xx), or the user signed in again meanwhile: keep the stored session.
                     Mono.error(e)
                 }
             }
-    }
 
     fun store(session: VkTeamsSession): Mono<VkTeamsSession> =
         Mono.fromCallable {

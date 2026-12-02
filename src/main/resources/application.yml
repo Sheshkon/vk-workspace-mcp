@@ -43,6 +43,12 @@ vkteams:
   history-page-size: 50
   # Time zone used to print dates and to read dates without an explicit offset.
   zone: ${user.timezone}
+  # Host names (Host header, port ignored) the HTTP endpoints answer to: stops DNS rebinding from web pages.
+  allowed-hosts: localhost,127.0.0.1,::1
+  # Browser origins allowed to call the server (e.g. http://localhost:6274 for MCP Inspector). Empty: none.
+  allowed-origins: ""
+  # Optional shared secret: when set, every request needs "Authorization: Bearer <token>".
+  access-token: ""
 
 logging:
   level:

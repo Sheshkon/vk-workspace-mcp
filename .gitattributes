@@ -1,0 +1,4 @@
+# Keep LF in the repository and in Linux/macOS checkouts: CRLF breaks gradlew and shell scripts on Linux.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.jar binary

@@ -5,15 +5,26 @@ services:
     container_name: vk-teams-mcp
     restart: unless-stopped
     ports:
-      - "127.0.0.1:8765:8765"
+      # Published on localhost only. VKTEAMS_PORT changes the host port (the Host check ignores the port).
+      - "127.0.0.1:${VKTEAMS_PORT:-8765}:8765"
     environment:
       VKTEAMS_EMAIL: ${VKTEAMS_EMAIL:?set VKTEAMS_EMAIL in .env}
-      VKTEAMS_API_HOST: ${VKTEAMS_API_HOST:-u.myteam.vmailru.net}
-      VKTEAMS_API_VERSION: ${VKTEAMS_API_VERSION:-150}
+      # "-" (not ":-"): an empty value in .env stays empty, which switches to on-premise discovery via VKTEAMS_HOST.
+      VKTEAMS_API_HOST: ${VKTEAMS_API_HOST-u.myteam.vmailru.net}
+      VKTEAMS_API_VERSION: ${VKTEAMS_API_VERSION-150}
       VKTEAMS_HOST: ${VKTEAMS_HOST:-}
       VKTEAMS_ZONE: ${VKTEAMS_ZONE:-Europe/Moscow}
+      VKTEAMS_ACCESS_TOKEN: ${VKTEAMS_ACCESS_TOKEN:-}
     volumes:
       - vkteams-session:/data
+    # Hardening: nothing but the session volume and /tmp is writable, no Linux capabilities, no privilege escalation.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
 
 volumes:
   vkteams-session:

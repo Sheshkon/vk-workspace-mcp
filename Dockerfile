@@ -3,6 +3,8 @@ FROM eclipse-temurin:21-jdk AS build
 WORKDIR /src
 COPY gradlew settings.gradle.kts build.gradle.kts ./
 COPY gradle ./gradle
+# An archive or a Windows checkout loses the executable bit and may carry CRLF: fix both before running the wrapper.
+RUN sed -i 's/\r$//' gradlew && chmod +x gradlew
 RUN ./gradlew --no-daemon -q dependencies > /dev/null 2>&1 || true
 COPY src ./src
 RUN ./gradlew --no-daemon -q bootJar -x test

@@ -15,6 +15,8 @@ import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 
 // ---------------------------------------------------------------- tool results
 
@@ -242,7 +244,13 @@ class VkTeamsMcpTools(
                 Flux.fromIterable(chats)
                     .flatMapSequential({ chat ->
                         val start = if (chat == cursorChat) cursorMsg else null
-                        chatMessages(chat, index, fromTs, toTs, start).filter { keep(it.message) }
+                        val msgs = chatMessages(chat, index, fromTs, toTs, start).filter { keep(it.message) }
+                        // Walking all chats: one chat VK Teams cannot read (e.g. "not found") must not fail the rest.
+                        if (one != null) msgs
+                        else msgs.onErrorResume({ it is VkTeamsException && it.kind == ErrorKind.API_ERROR }) { e ->
+                            log.info("Skipping a chat during the scan: {}", e.message)
+                            Flux.empty()
+                        }
                     }, properties.maxConcurrentRequests)
                     .take(n.toLong() + 1)
                     .collectList()
@@ -300,7 +308,7 @@ class VkTeamsMcpTools(
         val lastText: String?,
     )
 
-    private class ChatIndex(val values: Collection<ChatEntry>, private val names: Map<String, String>) {
+    private class ChatIndex(val values: Collection<ChatEntry>, val names: Map<String, String>) {
         private val byId = values.associateBy { it.id }
         fun title(chat: String): String? = byId[chat]?.title ?: names[chat]
         fun name(sn: String): String = names[sn] ?: byId[sn]?.title ?: sn
@@ -318,11 +326,63 @@ class VkTeamsMcpTools(
      * The chat list is not a rapi method: it is the `buddylist` and `histDlgState` events of the event stream.
      * Live: an older session's stream can replay the group list and no dialog states; a new session has them all.
      */
-    private fun chatIndex(): Mono<ChatIndex> =
-        vk.snapshotEvents().flatMap { events ->
-            if (events.any { it.path("type").asText() == "histDlgState" }) Mono.just(events)
-            else sessions.require().flatMap { sessions.renew(it) }.then(vk.snapshotEvents())
-        }.map { events -> buildIndex(events) }
+    private fun chatIndex(): Mono<ChatIndex> = Mono.defer {
+        val cached = indexCache.get()
+        if (cached != null && cached.first.isAfter(Instant.now().minusSeconds(INDEX_TTL_SECONDS))) Mono.just(cached.second)
+        else indexLoads.share { loadChatIndex().doOnNext { indexCache.set(Instant.now() to it) } }
+    }
+
+    /** Parallel tool calls with a stale cache read the event stream once, not once each. */
+    private val indexLoads = SingleFlight<ChatIndex>()
+
+    /**
+     * Live: replaying an aged stream position gives only part of the dialog states, and one-to-one chats exist
+     * in the list only through those states, so they silently drop out of `get_chats` and of period scans.
+     * Hence a full snapshot from a fresh session at most once per [FULL_SNAPSHOT_INTERVAL_SECONDS] (more often
+     * trips the `startSession` rate limit, 430), replays of the fresh position in between, and every snapshot
+     * merged into the chats already seen instead of replacing them. A refused fresh session (rate limit, 5xx)
+     * falls back to the stored stream rather than failing the tool.
+     */
+    private fun loadChatIndex(): Mono<ChatIndex> {
+        val last = lastFullSnapshot.get()
+        val wantFull = last == null || last.isBefore(Instant.now().minusSeconds(FULL_SNAPSHOT_INTERVAL_SECONDS))
+        val events: Mono<List<JsonNode>> =
+            if (!wantFull) vk.snapshotEvents()
+            else {
+                lastFullSnapshot.set(Instant.now())
+                sessions.renewCurrent().then(vk.snapshotEvents())
+                    .onErrorResume({ it is VkTeamsException && it.kind == ErrorKind.UNAVAILABLE }) { e ->
+                        log.info("No fresh session for the chat list ({}); using the stored stream", e.message)
+                        vk.snapshotEvents()
+                    }
+            }
+        return events.map { merge(buildIndex(it)) }
+    }
+
+    /** Folds a snapshot into the chats seen so far: newer facts win, chats missing from it are kept. */
+    private fun merge(fresh: ChatIndex): ChatIndex {
+        knownNames.putAll(fresh.names)
+        for (e in fresh.values) {
+            knownChats.merge(e.id, e) { old, new ->
+                val newer = (new.lastAt ?: 0) >= (old.lastAt ?: 0)
+                ChatEntry(
+                    id = new.id,
+                    title = if (new.title == new.id) old.title else new.title,
+                    kind = new.kind,
+                    unread = new.unread ?: old.unread,
+                    lastAt = if (newer) new.lastAt else old.lastAt,
+                    lastFrom = if (newer) new.lastFrom else old.lastFrom,
+                    lastText = if (newer) new.lastText else old.lastText,
+                )
+            }
+        }
+        return ChatIndex(knownChats.values.toList(), HashMap(knownNames))
+    }
+
+    private val indexCache = AtomicReference<Pair<Instant, ChatIndex>?>(null)
+    private val lastFullSnapshot = AtomicReference<Instant?>(null)
+    private val knownChats = ConcurrentHashMap<String, ChatEntry>()
+    private val knownNames = ConcurrentHashMap<String, String>()
 
     private fun buildIndex(events: List<JsonNode>): ChatIndex {
         class Acc(var title: String? = null, var kind: String? = null, var unread: Int? = null, var lastAt: Long? = null, var lastMsg: Long = 0, var lastFrom: String? = null, var lastText: String? = null)
@@ -459,4 +519,11 @@ class VkTeamsMcpTools(
                 }
                 Mono.just(CallToolResult.builder().addTextContent(text).isError(true).build())
             }
+
+    private companion object {
+        /** How long one chat list serves the tool calls that follow it. */
+        const val INDEX_TTL_SECONDS = 120L
+        /** Minimum gap between fresh sessions opened only to read the full chat list. */
+        const val FULL_SNAPSHOT_INTERVAL_SECONDS = 600L
+    }
 }

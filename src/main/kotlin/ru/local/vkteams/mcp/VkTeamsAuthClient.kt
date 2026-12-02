@@ -124,7 +124,8 @@ class VkTeamsAuthClient(
             val code = resp.path("statusCode").asInt()
             if (code != 200) {
                 log.info("startSession refused with status {}", code)
-                val kind = if (code >= 500) ErrorKind.UNAVAILABLE else ErrorKind.SESSION_EXPIRED
+                // 429/430 are rate limits, not a revoked token: marking the session expired would force a new code.
+                val kind = if (code >= 500 || code == 429 || code == 430) ErrorKind.UNAVAILABLE else ErrorKind.SESSION_EXPIRED
                 return@flatMap Mono.error<VkTeamsSession>(VkTeamsException(kind, "startSession refused: ${statusText(resp)}"))
             }
             val d = resp.path("data")

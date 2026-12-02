@@ -1,5 +1,9 @@
 # vk-workspace-mcp
 
+> **Установка через ИИ-агента:** отдайте архив агенту (Claude Code, Cursor, Codex и т. п.) со словами
+> «установи» — он прочитает [`START_HERE.md`](START_HERE.md), спросит почту, отправит код и поднимет сервер в Docker.
+> Вручную: `./vkmcp.sh start <почта>`, затем `./vkmcp.sh code <КОД>` и `./vkmcp.sh connect`.
+
 Небольшой локальный MCP-сервер для чтения VK Teams (VK WorkSpace) от имени пользователя.
 Kotlin, Java 21, Spring Boot 3.5, Spring WebFlux, Spring AI MCP Server (Streamable HTTP).
 
@@ -16,6 +20,15 @@ Kotlin, Java 21, Spring Boot 3.5, Spring WebFlux, Spring AI MCP Server (Streamab
 Нужны: Docker (или JDK 21), почта, под которой вы входите в VK WorkSpace, и доступ к этой почте.
 
 ```bash
+./vkmcp.sh start user@example.com         # .env, сборка, контейнер, письмо с кодом
+./vkmcp.sh code AB12CD                    # код из письма
+./vkmcp.sh connect                        # Claude Code (или: connect cursor / connect print)
+./vkmcp.sh check                          # реальный вызов get_chats
+```
+
+То же без скрипта:
+
+```bash
 cp .env.example .env                      # вписать VKTEAMS_EMAIL
 docker compose up -d --build              # сервер на http://127.0.0.1:8765, поднимается вместе с Docker
 curl -X POST http://127.0.0.1:8765/auth/request-code          # код придёт на почту
@@ -28,43 +41,15 @@ claude mcp add --transport http --scope user vk-teams http://127.0.0.1:8765/mcp 
 
 ## Промпт для агента
 
-Если настройку делает ИИ-агент (Claude Code, Cursor и т. п.), скопируйте ему этот промпт целиком,
-подставив свою почту. Агент не может прочитать письмо с кодом, поэтому на одном шаге он спросит код у вас.
+Агент находит инструкцию сам (`START_HERE.md`, `AGENTS.md`, `CLAUDE.md`, комментарий архива). Если нужно
+подтолкнуть его явно, достаточно одной фразы:
 
 ```text
-Настрой локальный MCP-сервер VK Teams из репозитория vk-workspace-mcp (текущая директория) и подключи его ко мне.
-Моя почта в VK WorkSpace: user@example.com. Сервер VK Teams: публичное облако (api-host u.myteam.vmailru.net,
-api-version 150); если у компании on-premise сервер, вместо этого укажи его хост в VKTEAMS_HOST.
-
-Сделай по шагам, после каждого проверяй результат:
-1. Прочитай README.md в репозитории.
-2. Убедись, что Docker запущен (`docker version`). Если Docker нет, используй `./gradlew bootRun` с JDK 21
-   и передай почту как `--vkteams.email=...`; дальнейшие шаги те же.
-3. Создай файл .env из .env.example и впиши VKTEAMS_EMAIL=<моя почта>. Файл .env в git не коммить.
-4. Собери и подними контейнер: `docker compose up -d --build`. Дождись, пока
-   `curl http://127.0.0.1:8765/auth/status` вернёт JSON. Если в нём "authorized": true, шаги 5–6 пропусти.
-5. Выполни `curl -X POST http://127.0.0.1:8765/auth/request-code` и ОСТАНОВИСЬ: попроси меня прислать
-   код из письма от VK Teams. Не запрашивай код повторно, пока я не отвечу: каждый новый запрос
-   делает предыдущий код недействительным.
-6. Когда я пришлю код, выполни
-   `curl -X POST http://127.0.0.1:8765/auth/confirm-code -H "Content-Type: application/json" -d '{"code":"<КОД>"}'`
-   и проверь `curl http://127.0.0.1:8765/auth/status`: должно быть "authorized": true.
-   Если код не принят, попроси у меня код ещё раз (новое письмо при этом не отправляется).
-7. Подключи MCP к клиенту, в котором ты работаешь:
-   - Claude Code: `claude mcp add --transport http --scope user vk-teams http://127.0.0.1:8765/mcp`,
-     затем проверь `claude mcp list`.
-   - Cursor: добавь в ~/.cursor/mcp.json запись
-     {"mcpServers":{"vk-teams":{"url":"http://127.0.0.1:8765/mcp"}}}, не затирая другие серверы.
-   - Клиент только со stdio: запись {"command":"npx","args":["-y","mcp-remote","http://127.0.0.1:8765/mcp"]}.
-8. Проверь работу: вызови инструмент get_chats через MCP (или через curl к /mcp по протоколу
-   Streamable HTTP) и покажи мне количество чатов. Затем вызови get_messages за сегодня с limit 5.
-9. Кратко отчитайся: что настроено, где лежит сессия (docker volume vkteams-session), как перезапустить
-   (`docker compose restart`), и что при ответе SESSION_EXPIRED нужно повторить шаги 5–6.
-
-Ограничения, о которых мне нужно знать: сервер только читает чаты; get_calls всегда отвечает
-supported: false, потому что в клиентском API нет истории звонков; обход всех чатов за длинный период
-может быть медленным, для больших периодов лучше указывать chatId.
+Установи VK Teams MCP из этого архива: распакуй в ~ и следуй vk-workspace-mcp/START_HERE.md.
 ```
+
+Весь сценарий — в [`START_HERE.md`](START_HERE.md); шаги выполняет скрипт `vkmcp.sh`
+(`start` → `code` → `connect` → `check`), он же защищает от повторной отправки кода.
 
 ## Настройка `application.yml`
 
@@ -87,6 +72,9 @@ vkteams:
   max-concurrent-requests: 4      # лимит параллельных запросов к VK Teams
   history-page-size: 50           # сообщений за один запрос getHistory
   zone: ${user.timezone}          # зона для вывода дат и для дат без смещения
+  allowed-hosts: localhost,127.0.0.1,::1   # допустимые Host (защита от DNS rebinding), порт не важен
+  allowed-origins: ""             # браузерные Origin, которым можно ходить (по умолчанию никому)
+  access-token: ""                # необязательный Bearer-токен для /mcp и /auth/*
 ```
 
 Любой параметр можно переопределить при запуске: `--vkteams.host=...`, `--vkteams.email=...`
@@ -104,6 +92,10 @@ vkteams:
 ```bash
 ./gradlew bootRun
 ```
+
+На Linux/macOS после распаковки zip-архива у `gradlew` может пропасть бит исполнения: `chmod +x gradlew`
+(или `sh ./gradlew bootRun`). Окончания строк в репозитории — LF (см. `.gitattributes`); сборка в Docker
+сама исправляет права и CRLF у `gradlew`.
 
 Сервер поднимается на `http://127.0.0.1:8765`:
 
@@ -156,6 +148,8 @@ HTTP-эндпоинты `/auth/*` при этом тоже работают, п�
         "-e", "VKTEAMS_API_HOST=u.myteam.vmailru.net",
         "-e", "VKTEAMS_API_VERSION=150",
         "-e", "SPRING_PROFILES_ACTIVE=stdio",
+        "--read-only", "--tmpfs", "/tmp", "--cap-drop", "ALL",
+        "--security-opt", "no-new-privileges:true",
         "vk-workspace-mcp:latest"
       ]
     }
@@ -209,6 +203,31 @@ curl http://127.0.0.1:8765/auth/status
 и нужно заново пройти `request-code` / `confirm-code`.
 
 Токены, `aimsid` и содержимое ответов VK Teams в логи не пишутся.
+
+## Безопасность
+
+`/mcp` и `/auth/*` действуют от имени вашего пользователя VK Teams, поэтому каждый HTTP-запрос проверяется:
+
+- **`Host`** должен быть локальным именем из `vkteams.allowed-hosts` (`localhost`, `127.0.0.1`, `::1`; порт не важен).
+  Это защита от DNS rebinding: веб-страница, чей домен резолвится в `127.0.0.1`, всё равно присылает свой домен
+  в `Host` и получает `403`.
+- **`Origin`** (его присылают только браузеры) должен быть в `vkteams.allowed-origins`; по умолчанию список пуст,
+  и любой запрос из браузера получает `403`. MCP-клиенты (Claude Code, Cursor, `mcp-remote`) `Origin` не присылают.
+  Для MCP Inspector: `VKTEAMS_ALLOWED_ORIGINS=http://localhost:6274`.
+- **Токен** (необязательно): если задан `VKTEAMS_ACCESS_TOKEN`, каждый запрос должен нести
+  `Authorization: Bearer <токен>`. Нужен, если машиной пользуются другие люди или порт опубликован не только
+  на `127.0.0.1` — проверка `Host` прямое сетевое подключение не останавливает. Без токена при прослушивании
+  не-loopback адреса (в Docker всегда) сервер пишет предупреждение в лог.
+
+  ```bash
+  echo "VKTEAMS_ACCESS_TOKEN=$(openssl rand -hex 32)" >> .env && docker compose up -d
+  claude mcp add --transport http --scope user vk-teams http://127.0.0.1:8765/mcp \
+      --header "Authorization: Bearer <токен из .env>"
+  curl -H "Authorization: Bearer <токен>" http://127.0.0.1:8765/auth/status
+  ```
+
+Контейнер в `docker-compose.yml` запускается от непривилегированного пользователя, с read-only файловой системой
+(писать можно только в volume сессии и `/tmp`), без Linux capabilities и с `no-new-privileges`.
 
 ## Подключение MCP-клиентов
 
@@ -378,8 +397,13 @@ claude mcp add --transport http vk-teams http://127.0.0.1:8765/mcp
 - **Нет серверных фильтров упоминаний и ответов**: `get_mentions` и `get_replies` — это тот же обход истории
   с фильтром на стороне MCP-сервера.
 - Список чатов приходит только через поток событий (`fetchEvents`), а не методом API. Чат один-на-один
-  появляется в списке только когда в нём есть история. Если поток старой сессии не содержит состояний диалогов,
-  сервер открывает новую сессию и читает снимок ещё раз.
+  появляется в списке только когда в нём есть история и только через состояние диалога (`histDlgState`).
+  Повтор потока со старой позиции отдаёт лишь часть состояний, поэтому сервер раз в 10 минут (не чаще: чаще
+  `startSession` упирается в лимит `430`) открывает новую сессию и читает полный снимок, а все снимки сливает
+  с уже известными чатами. Список кэшируется на 2 минуты; параллельные вызовы читают поток один раз.
+- Лимит VK Teams на `startSession` (`430 Ratelimit`) — временная ошибка (`UNAVAILABLE`), сессия при этом
+  не помечается истёкшей; параллельные продления сессии объединяются в одно.
+- При обходе всех чатов чат, который VK Teams не отдаёт (`not found`), пропускается, а не роняет весь запрос.
 - `aimsid` протухает; продление идёт по долгоживущему токену. Отзыв токена на сервере (например, завершение
   сессии из клиента VK Teams) требует повторной авторизации по коду.
 - Ошибки VK Teams приходят как HTTP 200 со статусом внутри (`status.code` 200xx — успех, 40200 — токен,
@@ -394,3 +418,5 @@ claude mcp add --transport http vk-teams http://127.0.0.1:8765/mcp
 - `VkTeamsClient` — `rapi/*` и снимок потока событий, повтор при истёкшем `aimsid`.
 - `VkTeamsMcpTools` — MCP-инструменты.
 - `AuthController` — `POST /auth/request-code`, `POST /auth/confirm-code`, `GET /auth/status`.
+- `LocalRequestGuard` — проверка `Host`, `Origin` и необязательного Bearer-токена для всех HTTP-запросов.
+- `SingleFlight` — объединяет параллельные одинаковые операции (продление сессии, чтение списка чатов).

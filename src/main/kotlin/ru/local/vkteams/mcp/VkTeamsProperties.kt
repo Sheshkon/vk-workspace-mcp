@@ -20,4 +20,13 @@ data class VkTeamsProperties(
     val maxConcurrentRequests: Int = 4,
     val historyPageSize: Int = 50,
     val zone: ZoneId = ZoneId.systemDefault(),
+    /**
+     * Host names (the `Host` header, port ignored) the server answers to. Anything else is refused, which stops
+     * DNS rebinding: a web page whose domain resolves to 127.0.0.1 still sends its own domain in `Host`.
+     */
+    val allowedHosts: List<String> = listOf("localhost", "127.0.0.1", "::1"),
+    /** Browser origins allowed to call the server. Requests with any other `Origin` are refused; empty means none. */
+    val allowedOrigins: List<String> = emptyList(),
+    /** When set, every HTTP request must carry `Authorization: Bearer <token>`. Empty turns the check off. */
+    val accessToken: String = "",
 )
